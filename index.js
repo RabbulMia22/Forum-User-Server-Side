@@ -1,25 +1,41 @@
 const express = require('express');
 const cors = require('cors');
-const dotenv = require("dotenv");
+const dotenv = require('dotenv');
 dotenv.config();
 const { MongoClient, ServerApiVersion } = require('mongodb');
-
-
+const multer = require('multer');
+const { CloudinaryStorage } = require('multer-storage-cloudinary');
+const cloudinaryLib = require('cloudinary').v2;
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Setup Cloudinary
+cloudinaryLib.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET
+});
+
+// Multer-Cloudinary storage
+const storage = new CloudinaryStorage({
+  cloudinary: cloudinaryLib,
+  params: {
+    folder: 'forum-posts',
+    allowed_formats: ['jpg', 'jpeg', 'png']
+  }
+});
+const upload = multer({ storage });
+
+// Basic route
 app.get("/", (req, res) => {
   res.send("Welcome to the Final Assignment Server!");
 });
 
-
-
-
+// MongoDB setup
 const uri = `mongodb+srv://${process.env.DB_USERNAME}:${process.env.DB_PASSWORD}@usercluster.ol4exsn.mongodb.net/?retryWrites=true&w=majority&appName=userCluster`;
 
-// Create a MongoClient with a MongoClientOptions object to set the Stable API version
 const client = new MongoClient(uri, {
   serverApi: {
     version: ServerApiVersion.v1,
@@ -30,25 +46,37 @@ const client = new MongoClient(uri, {
 
 async function run() {
   try {
-    // Connect the client to the server	(optional starting in v4.7)
     await client.connect();
-    // Send a ping to confirm a successful connection
     await client.db("admin").command({ ping: 1 });
-    console.log("Pinged your deployment. You successfully connected to MongoDB!");
+    console.log("✅ Connected to MongoDB");
 
     const userCollection = client.db("Forum-Chat").collection("forum-users");
 
+    // Add a new post
+    app.post("/users/posts", async (req, res) => {
+      const user = req.body;
+      const result = await userCollection.insertOne(user);
+      res.send(result);
+    });
 
-    
+    // Get all posts
+    app.get("/users", async (req, res) => {
+      const users = await userCollection.find({}).toArray();
+      res.send(users);
+    });
+
+    // ✅ Image Upload Endpoint
+    app.post("/upload-image", upload.single("image"), (req, res) => {
+      res.send({ imageUrl: req.file.path });
+    });
+
   } finally {
-    // Ensures that the client will close when you finish/error
-    // await client.close();
+    // Do not close connection here
   }
 }
 run().catch(console.dir);
 
-
-
+// Start server
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
