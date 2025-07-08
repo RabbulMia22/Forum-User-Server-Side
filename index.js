@@ -60,9 +60,9 @@ async function run() {
     });
 
     // Get all posts
-    app.get("/users", async (req, res) => {
-      const users = await userCollection.find({}).toArray();
-      res.send(users);
+    app.get("/users/posts", async (req, res) => {
+      const posts = await userCollection.find({}).toArray();
+      res.send(posts);
     });
 
     // ✅ Image Upload Endpoint
