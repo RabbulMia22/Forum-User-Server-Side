@@ -240,19 +240,20 @@ async function run() {
       }
     });
     // Admin
-   app.get("/users/search", async (req, res) => {
+   // Corrected backend route
+app.get("/users/search", async (req, res) => {
   const emailQuery = req.query.email;
 
   if (!emailQuery) {
     return res.status(400).send({ message: "Missing email query" });
   }
 
-  const regex = new RegExp(emailQuery, "i"); // case-insensitive
+  const regex = new RegExp(emailQuery, "i");
 
   try {
-    const users = await userCollection
-      .find({ authorEmail: { $regex: regex } }) // ✅ correct field name
-      .project({ authorEmail: 1, createdAt: 1, role: 1 }) // ✅ also use correct projection field
+    const users = await usersProfileCollection
+      .find({ email: { $regex: regex } }) // ✅ correct field
+      .project({ email: 1, createdAt: 1, role: 1 }) // ✅ correct projection
       .limit(10)
       .toArray();
 
@@ -264,54 +265,50 @@ async function run() {
 });
 
 
-      app.get('/users/:email/role', async (req, res) => {
-          try {
-            const email = req.params.email;
-    
-            if (!email) {
-              return res.status(400).send({ message: 'Email is required' });
-            }
-    
-            const user = await userCollection.findOne({ email });
-    
-            if (!user) {
-              return res.status(404).send({ message: 'User not found' });
-            }
-    
-            res.send({ role: user.role || 'user' });
-          } catch (error) {
-            console.error('Error getting user role:', error);
-            res.status(500).send({ message: 'Failed to get role' });
-          }
-        });
-    
-        app.patch("/users/:id/role",  async (req, res) => {
-          const { id } = req.params;
-          const { role } = req.body;
-    
-    
-          if (!["admin", "user"].includes(role)) {
-            return res.status(400).send({ message: "Invalid role" });
-          }
-    
-          try {
-            const result = await userCollection.updateOne(
-              { _id: new ObjectId(id) },
-              { $set: { role } }
-            );
-    
-            console.log("Update result:", result);
-    
-            if (result.matchedCount === 0) {
-              return res.status(404).send({ message: "User not found" });
-            }
-    
-            res.send({ message: `User role updated to ${role}`, result });
-          } catch (error) {
-            console.error("Error updating user role", error);
-            res.status(500).send({ message: "Failed to update user role", error: error.message });
-          }
-        });
+
+    app.get('/users/role', async (req, res) => {
+  const email = req.query.email;
+  if (!email) return res.status(400).send({ message: 'Email is required' });
+
+  try {
+    const user = await usersProfileCollection.findOne({ email });
+    if (!user) return res.status(404).send({ message: 'User not found' });
+
+    res.send({ role: user.role || 'user' });
+  } catch (error) {
+    console.error('Error getting user role:', error);
+    res.status(500).send({ message: 'Failed to get role' });
+  }
+});
+
+
+    app.patch("/users/:id/role", async (req, res) => {
+      const { id } = req.params;
+      const { role } = req.body;
+
+
+      if (!["admin", "user"].includes(role)) {
+        return res.status(400).send({ message: "Invalid role" });
+      }
+
+      try {
+        const result = await usersProfileCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { role } }
+        );
+
+        console.log("Update result:", result);
+
+        if (result.matchedCount === 0) {
+          return res.status(404).send({ message: "User not found" });
+        }
+
+        res.send({ message: `User role updated to ${role}`, result });
+      } catch (error) {
+        console.error("Error updating user role", error);
+        res.status(500).send({ message: "Failed to update user role", error: error.message });
+      }
+    });
     // Upsert user profile (add new or update existing)
     app.post('/users/profile', async (req, res) => {
       const user = req.body;
