@@ -234,7 +234,7 @@ async function run() {
             $set: {
               displayName: user.displayName || '',
               badge: user.badge || 'Bronze Badge',
-              membership: user.membership || false,
+              membership: user.membership || 'Not a Member',
             }
           },
           { upsert: true }
@@ -245,6 +245,28 @@ async function run() {
         res.status(500).send({ message: 'Internal server error' });
       }
     });
+    // user Profile Posts
+    app.get("/posts/user", async (req, res) => {
+  try {
+    const email = req.query.email;
+    const limit = parseInt(req.query.limit) || 3;
+
+    if (!email) {
+      return res.status(400).json({ message: "Email is required." });
+    }
+
+    const posts = await userCollection
+      .find({ authorEmail: email })
+      .sort({ createdAt: -1 }) // Newest first
+      .limit(limit)
+      .toArray();
+
+    res.json(posts);
+  } catch (error) {
+    console.error("Error fetching user posts:", error);
+    res.status(500).json({ message: "Server error" });
+  }
+});
 
     // GET user profile by email
     app.get('/users/profile', async (req, res) => {
@@ -301,6 +323,8 @@ async function run() {
     res.status(500).send({ error: error.message });
   }
 });
+// Get user badge by email
+
 
 
     // ✅ PATCH /users/membership?email=...
@@ -316,7 +340,10 @@ app.patch("/users/membership", async (req, res) => {
 
   const result = await usersProfileCollection.updateOne(
     { email: { $regex: new RegExp(`^${email}$`, 'i') } }, // case-insensitive match
-    { $set: { badge: "Gold Badge" } }
+    { $set: 
+      { badge: "Gold Badge", 
+       membership: 'Member',
+      }}
   );
 
   if (result.matchedCount === 0) {
