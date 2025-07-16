@@ -220,31 +220,43 @@ async function run() {
     });
 
     // Upsert user profile (add new or update existing)
-    app.post('/users/profile', async (req, res) => {
-      const user = req.body; // { email, displayName, ... }
+  app.post('/users/profile', async (req, res) => {
+  const user = req.body;
 
-      if (!user.email) {
-        return res.status(400).send({ message: 'Email is required' });
-      }
+  if (!user.email) {
+    return res.status(400).send({ message: 'Email is required' });
+  }
 
-      try {
-        const result = await usersProfileCollection.updateOne(
-          { email: user.email },
-          {
-            $set: {
-              displayName: user.displayName || '',
-              badge: user.badge || 'Bronze Badge',
-              membership: user.membership || 'Not a Member',
-            }
-          },
-          { upsert: true }
-        );
-        res.send({ message: 'User profile upserted', result });
-      } catch (error) {
-        console.error('Error upserting user profile:', error);
-        res.status(500).send({ message: 'Internal server error' });
-      }
+  try {
+    const result = await usersProfileCollection.updateOne(
+      { email: user.email },
+      {
+        $set: {
+          displayName: user.displayName || '',
+          badge: user.badge || 'Bronze Badge',
+          membership: user.membership ?? false, // ✅ fix fallback
+        },
+      },
+      { upsert: true }
+    );
+
+    const isUpserted = result.upsertedCount > 0;
+    const isModified = result.modifiedCount > 0;
+
+    res.send({
+      message: isUpserted
+        ? 'User profile created'
+        : isModified
+        ? 'User profile updated'
+        : 'User profile unchanged',
+      result,
     });
+  } catch (error) {
+    console.error('Error upserting user profile:', error);
+    res.status(500).send({ message: 'Internal server error' });
+  }
+});
+
     // user Profile Posts
     app.get("/posts/user", async (req, res) => {
   try {
@@ -323,11 +335,11 @@ async function run() {
     res.status(500).send({ error: error.message });
   }
 });
-// Get user badge by email
+// POST /users/profile
 
 
 
-    // ✅ PATCH /users/membership?email=...
+
   
 // PATCH /users/membership?email=...
 app.patch("/users/membership", async (req, res) => {
@@ -342,7 +354,7 @@ app.patch("/users/membership", async (req, res) => {
     { email: { $regex: new RegExp(`^${email}$`, 'i') } }, // case-insensitive match
     { $set: 
       { badge: "Gold Badge", 
-       membership: 'Member',
+       membership: true,
       }}
   );
 
