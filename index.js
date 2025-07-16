@@ -7,10 +7,16 @@ const multer = require('multer');
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 const cloudinaryLib = require('cloudinary').v2;
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
+const admin = require("firebase-admin");
+const serviceAccount = require("./serviceAccountKey.json")
 
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount)
+});
 
 // Cloudinary Config
 cloudinaryLib.config({
@@ -54,6 +60,26 @@ async function run() {
     const commentCollection = client.db('Forum-Chat').collection('comments');
     const membershipCollection = client.db('Forum-Chat').collection('memberships');
     const usersProfileCollection = client.db('Forum-Chat').collection('users-profile');
+
+    const verifyToken = async (req, res, next) => {
+      const authHeader = req.headers.authorization;
+      console.log("Auth Header:", authHeader); // Debugging line
+
+      if (!authHeader?.startsWith("Bearer ")) {
+        return res.status(401).send({ error: "Unauthorized access - No token" });
+      }
+
+      const token = authHeader.split(" ")[1];
+
+      try {
+        const decoded = await admin.auth().verifyIdToken(token);
+        req.user = decoded; // 👈 stores decoded token info
+        next();
+      } catch (error) {
+        return res.status(403).send({ error: "Forbidden - Invalid token" });
+      }
+    };
+
 
     // Upload image route
     app.post('/upload-image', upload.single('image'), (req, res) => {
@@ -144,14 +170,9 @@ async function run() {
     app.get('/posts/count', async (req, res) => {
       const email = req.query.email;
       if (!email) return res.status(400).send({ message: 'Email is required' });
-
       const count = await userCollection.countDocuments({ authorEmail: email });
-      
-      
-
       res.send({ count });
     });
-
 
     app.get('/comments/:id', async (req, res) => {
       const postId = req.params.id;
@@ -218,67 +239,139 @@ async function run() {
         res.status(500).send({ message: 'Internal server error' });
       }
     });
+    // Admin
+   app.get("/users/search", async (req, res) => {
+  const emailQuery = req.query.email;
 
-    // Upsert user profile (add new or update existing)
-  app.post('/users/profile', async (req, res) => {
-  const user = req.body;
-
-  if (!user.email) {
-    return res.status(400).send({ message: 'Email is required' });
+  if (!emailQuery) {
+    return res.status(400).send({ message: "Missing email query" });
   }
+
+  const regex = new RegExp(emailQuery, "i"); // case-insensitive
 
   try {
-    const result = await usersProfileCollection.updateOne(
-      { email: user.email },
-      {
-        $set: {
-          displayName: user.displayName || '',
-          badge: user.badge || 'Bronze Badge',
-          membership: user.membership ?? false, // ✅ fix fallback
-        },
-      },
-      { upsert: true }
-    );
+    const users = await userCollection
+      .find({ authorEmail: { $regex: regex } }) // ✅ correct field name
+      .project({ authorEmail: 1, createdAt: 1, role: 1 }) // ✅ also use correct projection field
+      .limit(10)
+      .toArray();
 
-    const isUpserted = result.upsertedCount > 0;
-    const isModified = result.modifiedCount > 0;
-
-    res.send({
-      message: isUpserted
-        ? 'User profile created'
-        : isModified
-        ? 'User profile updated'
-        : 'User profile unchanged',
-      result,
-    });
+    res.send(users);
   } catch (error) {
-    console.error('Error upserting user profile:', error);
-    res.status(500).send({ message: 'Internal server error' });
+    console.error("Error searching users", error);
+    res.status(500).send({ message: "Error searching users" });
   }
 });
+
+
+      app.get('/users/:email/role', async (req, res) => {
+          try {
+            const email = req.params.email;
+    
+            if (!email) {
+              return res.status(400).send({ message: 'Email is required' });
+            }
+    
+            const user = await userCollection.findOne({ email });
+    
+            if (!user) {
+              return res.status(404).send({ message: 'User not found' });
+            }
+    
+            res.send({ role: user.role || 'user' });
+          } catch (error) {
+            console.error('Error getting user role:', error);
+            res.status(500).send({ message: 'Failed to get role' });
+          }
+        });
+    
+        app.patch("/users/:id/role",  async (req, res) => {
+          const { id } = req.params;
+          const { role } = req.body;
+    
+    
+          if (!["admin", "user"].includes(role)) {
+            return res.status(400).send({ message: "Invalid role" });
+          }
+    
+          try {
+            const result = await userCollection.updateOne(
+              { _id: new ObjectId(id) },
+              { $set: { role } }
+            );
+    
+            console.log("Update result:", result);
+    
+            if (result.matchedCount === 0) {
+              return res.status(404).send({ message: "User not found" });
+            }
+    
+            res.send({ message: `User role updated to ${role}`, result });
+          } catch (error) {
+            console.error("Error updating user role", error);
+            res.status(500).send({ message: "Failed to update user role", error: error.message });
+          }
+        });
+    // Upsert user profile (add new or update existing)
+    app.post('/users/profile', async (req, res) => {
+      const user = req.body;
+
+      if (!user.email) {
+        return res.status(400).send({ message: 'Email is required' });
+      }
+
+      try {
+        const result = await usersProfileCollection.updateOne(
+          { email: user.email },
+          {
+            $set: {
+              displayName: user.displayName || '',
+              badge: user.badge || 'Bronze Badge',
+              membership: user.membership ?? false, // ✅ fix fallback
+            },
+          },
+          { upsert: true }
+        );
+
+        const isUpserted = result.upsertedCount > 0;
+        const isModified = result.modifiedCount > 0;
+
+        res.send({
+          message: isUpserted
+            ? 'User profile created'
+            : isModified
+              ? 'User profile updated'
+              : 'User profile unchanged',
+          result,
+        });
+      } catch (error) {
+        console.error('Error upserting user profile:', error);
+        res.status(500).send({ message: 'Internal server error' });
+      }
+    });
 
     // user Profile Posts
     app.get("/posts/user", async (req, res) => {
-  try {
-    const email = req.query.email;
-    const limit = parseInt(req.query.limit) || 3;
+      try {
+        const email = req.query.email;
+        const limit = parseInt(req.query.limit) || 3;
 
-    if (!email) {
-      return res.status(400).json({ message: "Email is required." });
-    }
+        if (!email) {
+          return res.status(400).json({ message: "Email is required." });
+        }
 
-    const posts = await userCollection
-      .find({ authorEmail: email })
-      .sort({ createdAt: -1 }) // Newest first
-      .limit(limit)
-      .toArray();
+        const posts = await userCollection
+          .find({ authorEmail: email })
+          .sort({ createdAt: -1 }) // Newest first
+          .limit(limit)
+          .toArray();
 
-    res.json(posts);
-  } catch (error) {
-    console.error("Error fetching user posts:", error);
-    res.status(500).json({ message: "Server error" });
-  }
-});
+        res.json(posts);
+      } catch (error) {
+        console.error("Error fetching user posts:", error);
+        res.status(500).json({ message: "Server error" });
+      }
+    });
 
     // GET user profile by email
     app.get('/users/profile', async (req, res) => {
@@ -318,52 +411,55 @@ async function run() {
 
 
     app.post('/create-payment-intent', async (req, res) => {
-  const { amount, currency } = req.body;
+      const { amount, currency } = req.body;
 
-  try {
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: amount, // ✅ This must be an integer (e.g., 500 for $5)
-      currency: currency || 'usd',
-      payment_method_types: ['card'],
+      try {
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: amount, // ✅ This must be an integer (e.g., 500 for $5)
+          currency: currency || 'usd',
+          payment_method_types: ['card'],
+        });
+
+        res.send({
+          clientSecret: paymentIntent.client_secret,
+        });
+      } catch (error) {
+        console.error('Stripe error:', error.message);
+        res.status(500).send({ error: error.message });
+      }
     });
+    // POST /users/profile
 
-    res.send({
-      clientSecret: paymentIntent.client_secret,
+
+
+
+
+    // PATCH /users/membership?email=...
+    app.patch("/users/membership", async (req, res) => {
+      const email = req.query.email;
+      console.log("Updating membership for:", email);
+
+      if (!email) {
+        return res.status(400).send({ message: "Email is required" });
+      }
+
+      const result = await usersProfileCollection.updateOne(
+        { email: { $regex: new RegExp(`^${email}$`, 'i') } }, // case-insensitive match
+        {
+          $set:
+          {
+            badge: "Gold Badge",
+            membership: true,
+          }
+        }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).send({ message: "User not found." });
+      }
+
+      res.send({ message: "Membership updated", result });
     });
-  } catch (error) {
-    console.error('Stripe error:', error.message);
-    res.status(500).send({ error: error.message });
-  }
-});
-// POST /users/profile
-
-
-
-
-  
-// PATCH /users/membership?email=...
-app.patch("/users/membership", async (req, res) => {
-  const email = req.query.email;
-  console.log("Updating membership for:", email);
-
-  if (!email) {
-    return res.status(400).send({ message: "Email is required" });
-  }
-
-  const result = await usersProfileCollection.updateOne(
-    { email: { $regex: new RegExp(`^${email}$`, 'i') } }, // case-insensitive match
-    { $set: 
-      { badge: "Gold Badge", 
-       membership: true,
-      }}
-  );
-
-  if (result.matchedCount === 0) {
-    return res.status(404).send({ message: "User not found." });
-  }
-
-  res.send({ message: "Membership updated", result });
-});
 
 
 
