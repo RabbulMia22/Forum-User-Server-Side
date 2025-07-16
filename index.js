@@ -6,6 +6,7 @@ const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
 const multer = require('multer');
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 const cloudinaryLib = require('cloudinary').v2;
+const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 
 const app = express();
 app.use(cors());
@@ -51,6 +52,8 @@ async function run() {
 
     const userCollection = client.db('Forum-Chat').collection('forum-users');
     const commentCollection = client.db('Forum-Chat').collection('comments');
+    const membershipCollection = client.db('Forum-Chat').collection('memberships');
+    const usersProfileCollection = client.db('Forum-Chat').collection('users-profile');
 
     // Upload image route
     app.post('/upload-image', upload.single('image'), (req, res) => {
@@ -60,7 +63,7 @@ async function run() {
     // Create post
     app.post('/users/posts', async (req, res) => {
       const post = req.body;
-      post.createdAt = new Date(); // Add timestamp
+      post.createdAt = new Date();
       const result = await userCollection.insertOne(post);
       res.send(result);
     });
@@ -137,6 +140,18 @@ async function run() {
 
       res.send(countMap);
     });
+    // Example: in server.js or routes/posts.js
+    app.get('/posts/count', async (req, res) => {
+      const email = req.query.email;
+      if (!email) return res.status(400).send({ message: 'Email is required' });
+
+      const count = await userCollection.countDocuments({ authorEmail: email });
+      
+      
+
+      res.send({ count });
+    });
+
 
     app.get('/comments/:id', async (req, res) => {
       const postId = req.params.id;
@@ -145,7 +160,7 @@ async function run() {
         .sort({ createdAt: -1 })
         .toArray();
       res.send(comments);
-    }); 
+    });
 
 
     app.get('/posts/search', async (req, res) => {
@@ -173,6 +188,91 @@ async function run() {
 
       res.send(result);
     });
+    app.post("/posts/membership", async (req, res) => {
+      const post = req.body;
+
+      try {
+        const result = await membershipCollection.insertOne(post);
+        res.send(result);
+      } catch (err) {
+        console.error('Failed to create post:', err);
+        res.status(500).send({ error: 'Failed to create post' });
+      }
+    });
+
+    app.get('/users', async (req, res) => {
+      const email = req.query.email;
+
+      const start = Date.now();
+
+      try {
+        const user = await userCollection.findOne({ email });
+
+        if (!user) {
+          return res.status(404).send({ message: 'User not found' });
+        }
+
+        res.send(user);
+      } catch (err) {
+        console.error('Error fetching user:', err);
+        res.status(500).send({ message: 'Internal server error' });
+      }
+    });
+
+    // Upsert user profile (add new or update existing)
+    app.post('/users/profile', async (req, res) => {
+      const user = req.body; // { email, displayName, ... }
+
+      if (!user.email) {
+        return res.status(400).send({ message: 'Email is required' });
+      }
+
+      try {
+        const result = await usersProfileCollection.updateOne(
+          { email: user.email },
+          {
+            $set: {
+              displayName: user.displayName || '',
+              badge: user.badge || 'Bronze Badge',
+              membership: user.membership || false,
+            }
+          },
+          { upsert: true }
+        );
+        res.send({ message: 'User profile upserted', result });
+      } catch (error) {
+        console.error('Error upserting user profile:', error);
+        res.status(500).send({ message: 'Internal server error' });
+      }
+    });
+
+    // GET user profile by email
+    app.get('/users/profile', async (req, res) => {
+      const email = req.query.email;
+      if (!email) return res.status(400).send({ message: 'Email is required' });
+
+      try {
+        const profile = await usersProfileCollection.findOne({ email });
+        if (!profile) return res.status(404).send({ message: 'Profile not found' });
+        res.send(profile);
+      } catch (err) {
+        console.error('Error fetching user profile:', err);
+        res.status(500).send({ message: 'Internal server error' });
+      }
+    });
+
+
+
+    app.get('/posts/:id', async (req, res) => {
+      const id = req.params.id;
+      try {
+        const post = await userCollection.findOne({ _id: new ObjectId(id) }); // ✅ Correct collection
+        if (!post) return res.status(404).send({ message: 'Post not found' });
+        res.send(post);
+      } catch (error) {
+        res.status(400).send({ message: 'Invalid post id' });
+      }
+    });
 
 
 
@@ -181,6 +281,53 @@ async function run() {
       const posts = await userCollection.find({}).toArray();
       res.send(posts);
     });
+
+
+    app.post('/create-payment-intent', async (req, res) => {
+  const { amount, currency } = req.body;
+
+  try {
+    const paymentIntent = await stripe.paymentIntents.create({
+      amount: amount, // ✅ This must be an integer (e.g., 500 for $5)
+      currency: currency || 'usd',
+      payment_method_types: ['card'],
+    });
+
+    res.send({
+      clientSecret: paymentIntent.client_secret,
+    });
+  } catch (error) {
+    console.error('Stripe error:', error.message);
+    res.status(500).send({ error: error.message });
+  }
+});
+
+
+    // ✅ PATCH /users/membership?email=...
+  
+// PATCH /users/membership?email=...
+app.patch("/users/membership", async (req, res) => {
+  const email = req.query.email;
+  console.log("Updating membership for:", email);
+
+  if (!email) {
+    return res.status(400).send({ message: "Email is required" });
+  }
+
+  const result = await usersProfileCollection.updateOne(
+    { email: { $regex: new RegExp(`^${email}$`, 'i') } }, // case-insensitive match
+    { $set: { badge: "Gold Badge" } }
+  );
+
+  if (result.matchedCount === 0) {
+    return res.status(404).send({ message: "User not found." });
+  }
+
+  res.send({ message: "Membership updated", result });
+});
+
+
+
   } finally {
     // Keep connection open
   }
@@ -190,4 +337,4 @@ run().catch(console.dir);
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
-});
+}); 
