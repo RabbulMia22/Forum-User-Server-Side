@@ -80,6 +80,20 @@ async function run() {
       }
     };
 
+     const verifyAdmin = async (req, res, next) => {
+      const email = req.decoded.email;
+
+      console.log("Verifying admin for email:", email);
+      const query = { email }
+      const user = await userCollection.findOne(query);
+      console.log('user', user);
+
+      if (!user || user.role !== 'admin') {
+        return res.status(403).json({ message: 'forbidden access' })
+      }
+      next();
+    }
+
 
     // Upload image route
     app.post('/upload-image', upload.single('image'), (req, res) => {
@@ -87,7 +101,7 @@ async function run() {
     });
 
     // Create post
-    app.post('/users/posts', async (req, res) => {
+    app.post('/users/posts', verifyToken, async (req, res) => {
       const post = req.body;
       post.createdAt = new Date();
       const result = await userCollection.insertOne(post);
@@ -97,7 +111,7 @@ async function run() {
     // Get paginated posts (5 per page), sorted newest first
     app.get('/posts', async (req, res) => {
       const page = parseInt(req.query.page) || 1;
-      const limit = 4;
+      const limit = 6;
       const skip = (page - 1) * limit;
 
       const posts = await userCollection
@@ -194,7 +208,9 @@ async function run() {
 
     // Vote increase/decrease
 
-    app.patch('/posts/vote/:id', async (req, res) => {
+    app.patch('/posts/vote/:id',verifyToken,   async (req, res) => {
+      console.log("token", req.decoded);
+      
       const postId = req.params.id;
       const { type, value } = req.body; // expected: type = 'upVote' | 'downVote', value = 1 or -1
 
@@ -209,7 +225,8 @@ async function run() {
 
       res.send(result);
     });
-    app.post("/posts/membership", async (req, res) => {
+
+    app.post("/posts/membership", verifyToken, async (req, res) => {
       const post = req.body;
 
       try {
@@ -281,7 +298,6 @@ app.get("/users/search", async (req, res) => {
   }
 });
 
-
     app.patch("/users/:id/role", async (req, res) => {
       const { id } = req.params;
       const { role } = req.body;
@@ -296,8 +312,6 @@ app.get("/users/search", async (req, res) => {
           { _id: new ObjectId(id) },
           { $set: { role } }
         );
-
-        console.log("Update result:", result);
 
         if (result.matchedCount === 0) {
           return res.status(404).send({ message: "User not found" });
