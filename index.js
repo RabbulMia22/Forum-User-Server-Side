@@ -8,10 +8,17 @@ const { CloudinaryStorage } = require('multer-storage-cloudinary');
 const cloudinaryLib = require('cloudinary').v2;
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 const admin = require("firebase-admin");
-const serviceAccount = require("./serviceAccountKey.json")
+
+
+const decodedKey = Buffer.from(process.env.FIRE_BASE_KEY, 'base64').toString('utf8');
+
+const serviceAccount = JSON.parse(decodedKey);
 
 const app = express();
-app.use(cors());
+app.use(cors({
+  origin: 'https://forum-f0e96.web.app',
+  credentials: true 
+}));
 app.use(express.json());
 
 admin.initializeApp({
@@ -52,9 +59,9 @@ const client = new MongoClient(uri, {
 
 async function run() {
   try {
-    await client.connect();
-    await client.db('admin').command({ ping: 1 });
-    console.log('✅ Connected to MongoDB');
+    // await client.connect();
+    // await client.db('admin').command({ ping: 1 });
+    // console.log('✅ Connected to MongoDB');
 
     const userCollection = client.db('Forum-Chat').collection('forum-users');
     const commentCollection = client.db('Forum-Chat').collection('comments');
@@ -298,7 +305,7 @@ app.get("/users/search", async (req, res) => {
   }
 });
 
-    app.patch("/users/:id/role", async (req, res) => {
+    app.patch("/users/:id/role", verifyToken, verifyAdmin, async (req, res) => {
       const { id } = req.params;
       const { role } = req.body;
 
