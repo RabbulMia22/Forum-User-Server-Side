@@ -16,8 +16,8 @@ const serviceAccount = JSON.parse(decodedKey);
 
 const app = express();
 app.use(cors({
-  origin: ['https://forum-f0e96.web.app','http://localhost:5173'],
-  credentials: true 
+  origin: ['https://forum-f0e96.web.app', 'http://localhost:5173'],
+  credentials: true
 }));
 app.use(express.json());
 
@@ -67,10 +67,11 @@ async function run() {
     const commentCollection = client.db('Forum-Chat').collection('comments');
     const membershipCollection = client.db('Forum-Chat').collection('memberships');
     const usersProfileCollection = client.db('Forum-Chat').collection('users-profile');
+    const annoucementCollection = client.db('Forum-Chat').collection('announcements');
 
     const verifyToken = async (req, res, next) => {
       const authHeader = req.headers.authorization;
-      
+
 
       if (!authHeader?.startsWith("Bearer ")) {
         return res.status(401).send({ error: "Unauthorized access - No token" });
@@ -88,22 +89,22 @@ async function run() {
     };
 
     const verifyAdmin = async (req, res, next) => {
-  const email = req.user?.email;
+      const email = req.user?.email;
 
-  console.log("Verifying admin for email:", email);
+      console.log("Verifying admin for email:", email);
 
-  if (!email) {
-    return res.status(403).json({ message: 'No email found in token' });
-  }
+      if (!email) {
+        return res.status(403).json({ message: 'No email found in token' });
+      }
 
-  const user = await usersProfileCollection.findOne({ email });
+      const user = await usersProfileCollection.findOne({ email });
 
-  if (!user || user.role !== 'admin') {
-    return res.status(403).json({ message: 'Forbidden access' });
-  }
+      if (!user || user.role !== 'admin') {
+        return res.status(403).json({ message: 'Forbidden access' });
+      }
 
-  next();
-};
+      next();
+    };
 
 
 
@@ -220,9 +221,9 @@ async function run() {
 
     // Vote increase/decrease
 
-    app.patch('/posts/vote/:id',verifyToken,   async (req, res) => {
+    app.patch('/posts/vote/:id', verifyToken, async (req, res) => {
       console.log("token", req.decoded);
-      
+
       const postId = req.params.id;
       const { type, value } = req.body; // expected: type = 'upVote' | 'downVote', value = 1 or -1
 
@@ -269,46 +270,46 @@ async function run() {
       }
     });
     // Admin
-   // Corrected backend route
-app.get("/users/search", async (req, res) => {
-  const emailQuery = req.query.email;
+    // Corrected backend route
+    app.get("/users/search", async (req, res) => {
+      const emailQuery = req.query.email;
 
-  if (!emailQuery) {
-    return res.status(400).send({ message: "Missing email query" });
-  }
+      if (!emailQuery) {
+        return res.status(400).send({ message: "Missing email query" });
+      }
 
-  const regex = new RegExp(emailQuery, "i");
+      const regex = new RegExp(emailQuery, "i");
 
-  try {
-    const users = await usersProfileCollection
-      .find({ email: { $regex: regex } }) // ✅ correct field
-      .project({ email: 1, createdAt: 1, role: 1 }) // ✅ correct projection
-      .limit(10)
-      .toArray();
+      try {
+        const users = await usersProfileCollection
+          .find({ email: { $regex: regex } }) // ✅ correct field
+          .project({ email: 1, createdAt: 1, role: 1 }) // ✅ correct projection
+          .limit(10)
+          .toArray();
 
-    res.send(users);
-  } catch (error) {
-    console.error("Error searching users", error);
-    res.status(500).send({ message: "Error searching users" });
-  }
-});
+        res.send(users);
+      } catch (error) {
+        console.error("Error searching users", error);
+        res.status(500).send({ message: "Error searching users" });
+      }
+    });
 
 
 
     app.get('/users/role', async (req, res) => {
-  const email = req.query.email;
-  if (!email) return res.status(400).send({ message: 'Email is required' });
+      const email = req.query.email;
+      if (!email) return res.status(400).send({ message: 'Email is required' });
 
-  try {
-    const user = await usersProfileCollection.findOne({ email });
-    if (!user) return res.status(404).send({ message: 'User not found' });
+      try {
+        const user = await usersProfileCollection.findOne({ email });
+        if (!user) return res.status(404).send({ message: 'User not found' });
 
-    res.send({ role: user.role || 'user' });
-  } catch (error) {
-    console.error('Error getting user role:', error);
-    res.status(500).send({ message: 'Failed to get role' });
-  }
-});
+        res.send({ role: user.role || 'user' });
+      } catch (error) {
+        console.error('Error getting user role:', error);
+        res.status(500).send({ message: 'Failed to get role' });
+      }
+    });
 
     app.patch("/users/:id/role", verifyToken, verifyAdmin, async (req, res) => {
       const { id } = req.params;
@@ -351,7 +352,7 @@ app.get("/users/search", async (req, res) => {
               displayName: user.displayName || '',
               badge: user.badge || 'Bronze Badge',
               membership: user.membership ?? "No Membership",
-              createdAt: new Date(), 
+              createdAt: new Date(),
               role: user.role || 'user',
               authorImage: user.imageUrl
             },
@@ -419,27 +420,69 @@ app.get("/users/search", async (req, res) => {
     });
 
     //Get admin profile by email
-   app.get('/users/admin-profile',verifyToken, verifyAdmin, async (req, res) => {
-  const email = req.query.email;
- 
+    app.get('/users/admin-profile', verifyToken, verifyAdmin, async (req, res) => {
+      const email = req.query.email;
 
-  if (!email) {
-    return res.status(400).send({ message: 'Email is required' });
-  }
 
-  try {
-    const profile = await usersProfileCollection.findOne({
-      email: { $regex: `^${email.trim()}$`, $options: 'i' }
+      if (!email) {
+        return res.status(400).send({ message: 'Email is required' });
+      }
+
+      try {
+        const profile = await usersProfileCollection.findOne({
+          email: { $regex: `^${email.trim()}$`, $options: 'i' }
+        });
+
+        res.send(profile);
+
+      } catch (err) {
+        console.error('Error fetching admin profile:', err);
+        res.status(500).send({ message: 'Internal server error' });
+      }
     });
-   
-    res.send(profile);
 
-  } catch (err) {
-    console.error('Error fetching admin profile:', err);
-    res.status(500).send({ message: 'Internal server error' });
-  }
-});
+    // Annoucements api
+    app.post('/announcements', async (req, res) => {
+      const announcement = req.body;
+      announcement.read = false;
+      announcement.createdAt = new Date();
 
+      try {
+        const result = await annoucementCollection.insertOne(announcement);
+        res.send(result);
+      } catch (err) {
+        console.error('Failed to create announcement:', err);
+        res.status(500).send({ error: 'Failed to create announcement' });
+      }
+    });
+
+    app.get('/announcements', async (req, res) => {
+      const announcements = await annoucementCollection
+        .find({})
+        .sort({ createdAt: -1 }) // Newest first
+        .toArray();
+
+      res.send(announcements);
+    });
+    app.patch('/announcements/:id/read', async (req, res) => {
+      const id = req.params.id;
+
+      const result = await annoucementCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: { read: true } }
+      );
+
+      res.send(result);
+    });
+
+    app.get('/announcements/:id', async (req, res) => {
+      const id = req.params.id;
+
+      const announcement = await annoucementCollection.findOne({ _id: new ObjectId(id) });
+      if (!announcement) return res.status(404).send({ message: 'Announcement not found' });
+      res.send(announcement);
+    });
+ 
 
 
     app.get('/posts/:id', async (req, res) => {
@@ -482,10 +525,6 @@ app.get("/users/search", async (req, res) => {
     });
     // POST /users/profile
 
-
-
-
-
     // PATCH /users/membership?email=...
     app.patch("/users/membership", async (req, res) => {
       const email = req.query.email;
@@ -501,7 +540,7 @@ app.get("/users/search", async (req, res) => {
           $set:
           {
             badge: "Gold Badge",
-            membership: 'Gold Membership', 
+            membership: 'Gold Membership',
           }
         }
       );
