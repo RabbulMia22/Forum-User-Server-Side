@@ -16,7 +16,7 @@ const serviceAccount = JSON.parse(decodedKey);
 
 const app = express();
 app.use(cors({
-  origin: 'https://forum-f0e96.web.app',
+  origin: ['https://forum-f0e96.web.app','http://localhost:5173'],
   credentials: true 
 }));
 app.use(express.json());
@@ -59,9 +59,9 @@ const client = new MongoClient(uri, {
 
 async function run() {
   try {
-    // await client.connect();
-    // await client.db('admin').command({ ping: 1 });
-    // console.log('✅ Connected to MongoDB');
+    await client.connect();
+    await client.db('admin').command({ ping: 1 });
+    console.log('✅ Connected to MongoDB');
 
     const userCollection = client.db('Forum-Chat').collection('forum-users');
     const commentCollection = client.db('Forum-Chat').collection('comments');
@@ -70,7 +70,7 @@ async function run() {
 
     const verifyToken = async (req, res, next) => {
       const authHeader = req.headers.authorization;
-      console.log("Auth Header:", authHeader); // Debugging line
+      
 
       if (!authHeader?.startsWith("Bearer ")) {
         return res.status(401).send({ error: "Unauthorized access - No token" });
@@ -87,19 +87,24 @@ async function run() {
       }
     };
 
-     const verifyAdmin = async (req, res, next) => {
-      const email = req.decoded.email;
+    const verifyAdmin = async (req, res, next) => {
+  const email = req.user?.email;
 
-      console.log("Verifying admin for email:", email);
-      const query = { email }
-      const user = await userCollection.findOne(query);
-      console.log('user', user);
+  console.log("Verifying admin for email:", email);
 
-      if (!user || user.role !== 'admin') {
-        return res.status(403).json({ message: 'forbidden access' })
-      }
-      next();
-    }
+  if (!email) {
+    return res.status(403).json({ message: 'No email found in token' });
+  }
+
+  const user = await usersProfileCollection.findOne({ email });
+
+  if (!user || user.role !== 'admin') {
+    return res.status(403).json({ message: 'Forbidden access' });
+  }
+
+  next();
+};
+
 
 
     // Upload image route
@@ -345,7 +350,10 @@ app.get("/users/search", async (req, res) => {
             $set: {
               displayName: user.displayName || '',
               badge: user.badge || 'Bronze Badge',
-              membership: user.membership ?? false, // ✅ fix fallback
+              membership: user.membership ?? "No Membership",
+              createdAt: new Date(), 
+              role: user.role || 'user',
+              authorImage: user.imageUrl
             },
           },
           { upsert: true }
@@ -394,17 +402,43 @@ app.get("/users/search", async (req, res) => {
     // GET user profile by email
     app.get('/users/profile', async (req, res) => {
       const email = req.query.email;
+      console.log("Fetching profile for email:", email);
       if (!email) return res.status(400).send({ message: 'Email is required' });
 
       try {
         const profile = await usersProfileCollection.findOne({ email });
+        console.log("Profile fetched:", profile);
+
         if (!profile) return res.status(404).send({ message: 'Profile not found' });
         res.send(profile);
+
       } catch (err) {
         console.error('Error fetching user profile:', err);
         res.status(500).send({ message: 'Internal server error' });
       }
     });
+
+    //Get admin profile by email
+   app.get('/users/admin-profile',verifyToken, verifyAdmin, async (req, res) => {
+  const email = req.query.email;
+ 
+
+  if (!email) {
+    return res.status(400).send({ message: 'Email is required' });
+  }
+
+  try {
+    const profile = await usersProfileCollection.findOne({
+      email: { $regex: `^${email.trim()}$`, $options: 'i' }
+    });
+   
+    res.send(profile);
+
+  } catch (err) {
+    console.error('Error fetching admin profile:', err);
+    res.status(500).send({ message: 'Internal server error' });
+  }
+});
 
 
 
@@ -467,7 +501,7 @@ app.get("/users/search", async (req, res) => {
           $set:
           {
             badge: "Gold Badge",
-            membership: true,
+            membership: 'Gold Membership', 
           }
         }
       );
