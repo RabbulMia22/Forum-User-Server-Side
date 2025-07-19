@@ -68,6 +68,7 @@ async function run() {
     const membershipCollection = client.db('Forum-Chat').collection('memberships');
     const usersProfileCollection = client.db('Forum-Chat').collection('users-profile');
     const annoucementCollection = client.db('Forum-Chat').collection('announcements');
+    const reportCollection = client.db('Forum-Chat').collection('reports');
 
     const verifyToken = async (req, res, next) => {
       const authHeader = req.headers.authorization;
@@ -209,6 +210,59 @@ async function run() {
         .toArray();
       res.send(comments);
     });
+    //Repost post 
+    app.post('/reports', verifyToken, async (req, res) => {
+      const report = req.body;
+
+      report.createdAt = new Date();
+
+      try {
+        const result = await reportCollection.insertOne(report);
+        res.send({ success: true, insertedId: result.insertedId });
+      } catch (err) {
+        console.error('Error saving report:', err);
+        res.status(500).send({ error: 'Failed to save report' });
+      }
+    });
+
+
+    // GET all reports for admin review
+app.get('/reports', async (req, res) => {
+  try {
+    const reports = await reportCollection.find({}).sort({ createdAt: -1 }).toArray();
+    res.send(reports);
+  } catch (err) {
+    console.error('Error fetching reports:', err);
+    res.status(500).send({ error: 'Failed to fetch reports' });
+  }
+});
+// PATCH report to mark as resolved, or delete reported content
+app.patch('/reports/:id/action', verifyToken, verifyAdmin, async (req, res) => {
+  const reportId = req.params.id;
+  const { action } = req.body;
+
+  if (!action) {
+    return res.status(400).send({ error: 'Action is required' });
+  }
+
+  try {
+    if (action === 'delete_comment') {
+      // Find the report first, get commentId, delete comment from comments collection
+      const report = await reportCollection.findOne({ _id: new ObjectId(reportId) });
+      if (!report) return res.status(404).send({ error: 'Report not found' });
+
+      await commentCollection.deleteOne({ _id: new ObjectId(report.commentId) });
+      // Optionally, update or delete report as well
+    }
+
+    // other actions...
+
+    res.send({ message: 'Action performed successfully' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: 'Server error' });
+  }
+});
 
 
     app.get('/posts/search', async (req, res) => {
@@ -482,8 +536,6 @@ async function run() {
       if (!announcement) return res.status(404).send({ message: 'Announcement not found' });
       res.send(announcement);
     });
- 
-
 
     app.get('/posts/:id', async (req, res) => {
       const id = req.params.id;
@@ -495,8 +547,6 @@ async function run() {
         res.status(400).send({ message: 'Invalid post id' });
       }
     });
-
-
 
     // Optional: Get all posts (no pagination)
     app.get('/users/posts', async (req, res) => {
@@ -551,7 +601,6 @@ async function run() {
 
       res.send({ message: "Membership updated", result });
     });
-
 
 
   } finally {
