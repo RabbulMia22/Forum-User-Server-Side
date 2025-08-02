@@ -290,9 +290,9 @@ async function run() {
 
     app.get('/posts/search', async (req, res) => {
       const tag = req.query.tag;
-      const posts = await userCollection
-        .find({ tag: { $regex: new RegExp(tag, 'i') } }) // case-insensitive
-        .toArray();
+      if (!tag) return res.status(400).send({ message: 'Tag is required' });
+
+      const posts = await userCollection.find({ tag }).toArray();
       res.send(posts);
     });
 
@@ -576,7 +576,7 @@ async function run() {
       const posts = await userCollection.find({}).toArray();
       res.send(posts);
     });
-    app.get('/allusers', verifyToken, verifyAdmin, async (req, res) => {
+    app.get('/allusers',  async (req, res) => {
       const users = await usersProfileCollection.find({}).toArray();
       res.send(users);
     });
@@ -604,6 +604,24 @@ async function run() {
       const tags = await tagsCollection.find().toArray();
       res.send(tags);
     });
+
+    app.get('/posts/alluser', async (req, res) => {
+      const page = parseInt(req.query.page) || 1;
+      const limit = 6;
+      const skip = (page - 1) * limit;
+
+      const posts = await userCollection
+        .find({})
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .toArray();
+
+      const totalCount = await userCollection.estimatedDocumentCount();
+
+      res.send({ posts, totalCount });
+    });
+
 
 
     app.patch('/activeUsers/:id', async (req, res) => {
