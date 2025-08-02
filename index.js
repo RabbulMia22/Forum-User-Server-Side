@@ -8,18 +8,21 @@ const { CloudinaryStorage } = require('multer-storage-cloudinary');
 const cloudinaryLib = require('cloudinary').v2;
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 const admin = require("firebase-admin");
+const cookieParser = require('cookie-parser');
+const jwt = require('jsonwebtoken');
 
 
 const decodedKey = Buffer.from(process.env.FIRE_BASE_KEY, 'base64').toString('utf8');
-
 const serviceAccount = JSON.parse(decodedKey);
 
 const app = express();
 app.use(cors({
-  origin: ['https://forum-f0e96.web.app', 'http://localhost:5173'],
+  origin: ['https://forum-f0e96.web.app', 'http://localhost:5173', 'https://forum-f0e96.firebaseapp.com/'],
   credentials: true
 }));
 app.use(express.json());
+app.use(cookieParser());
+
 
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount)
@@ -59,9 +62,9 @@ const client = new MongoClient(uri, {
 
 async function run() {
   try {
-    await client.connect();
-    await client.db('admin').command({ ping: 1 });
-    console.log('✅ Connected to MongoDB');
+    // await client.connect();
+    // await client.db('admin').command({ ping: 1 });
+    // console.log('✅ Connected to MongoDB');
 
     const userCollection = client.db('Forum-Chat').collection('forum-users');
     const commentCollection = client.db('Forum-Chat').collection('comments');
@@ -69,45 +72,64 @@ async function run() {
     const usersProfileCollection = client.db('Forum-Chat').collection('users-profile');
     const annoucementCollection = client.db('Forum-Chat').collection('announcements');
     const reportCollection = client.db('Forum-Chat').collection('reports');
+    const tagsCollection = client.db('Forum-Chat').collection('tags');
 
     const verifyToken = async (req, res, next) => {
-      const authHeader = req.headers.authorization;
-
-
-      if (!authHeader?.startsWith("Bearer ")) {
-        return res.status(401).send({ error: "Unauthorized access - No token" });
-      }
-
-      const token = authHeader.split(" ")[1];
-
       try {
+        // Check for token in Authorization header (Bearer ...)
+        let token = null;
+
+        const authHeader = req.headers.authorization;
+        if (authHeader?.startsWith("Bearer ")) {
+          token = authHeader.split(" ")[1];
+        }
+
+        // Fallback: Check for token in cookies
+        if (!token && req.cookies?.token) {
+          token = req.cookies.token;
+        }
+
+        // If no token is found
+        if (!token) {
+          return res.status(401).json({ error: "Unauthorized access - Token missing" });
+        }
+
+        // Verify token using Firebase Admin SDK
         const decoded = await admin.auth().verifyIdToken(token);
-        req.user = decoded; // 👈 stores decoded token info
-        next();
+        req.user = decoded; // Save decoded user data to request
+        next(); // Continue to next middleware or route
       } catch (error) {
-        return res.status(403).send({ error: "Forbidden - Invalid token" });
+        console.error("Token verification failed:", error.message);
+        return res.status(403).json({ error: "Forbidden - Invalid or expired token" });
       }
     };
+
 
     const verifyAdmin = async (req, res, next) => {
-      const email = req.user?.email;
+      try {
+        const email = req.user?.email;
 
-      console.log("Verifying admin for email:", email);
+        if (!email) {
+          return res.status(403).json({ message: 'Unauthorized - No email found in token' });
+        }
 
-      if (!email) {
-        return res.status(403).json({ message: 'No email found in token' });
+        const user = await usersProfileCollection.findOne({ email });
+
+        if (!user) {
+          return res.status(404).json({ message: 'User not found' });
+        }
+
+        if (user.role !== 'admin') {
+          return res.status(403).json({ message: 'Access denied - Admins only' });
+        }
+
+        // All good, proceed
+        next();
+      } catch (error) {
+        console.error('Error verifying admin:', error.message);
+        res.status(500).json({ message: 'Server error while verifying admin' });
       }
-
-      const user = await usersProfileCollection.findOne({ email });
-
-      if (!user || user.role !== 'admin') {
-        return res.status(403).json({ message: 'Forbidden access' });
-      }
-
-      next();
     };
-
-
 
     // Upload image route
     app.post('/upload-image', upload.single('image'), (req, res) => {
@@ -176,6 +198,7 @@ async function run() {
     });
 
 
+
     // Count comments per post title
     app.get('/comments/count', async (req, res) => {
       const result = await commentCollection.aggregate([
@@ -227,42 +250,42 @@ async function run() {
 
 
     // GET all reports for admin review
-app.get('/reports', async (req, res) => {
-  try {
-    const reports = await reportCollection.find({}).sort({ createdAt: -1 }).toArray();
-    res.send(reports);
-  } catch (err) {
-    console.error('Error fetching reports:', err);
-    res.status(500).send({ error: 'Failed to fetch reports' });
-  }
-});
-// PATCH report to mark as resolved, or delete reported content
-app.patch('/reports/:id/action', verifyToken, verifyAdmin, async (req, res) => {
-  const reportId = req.params.id;
-  const { action } = req.body;
+    app.get('/reports', async (req, res) => {
+      try {
+        const reports = await reportCollection.find({}).sort({ createdAt: -1 }).toArray();
+        res.send(reports);
+      } catch (err) {
+        console.error('Error fetching reports:', err);
+        res.status(500).send({ error: 'Failed to fetch reports' });
+      }
+    });
+    // PATCH report to mark as resolved, or delete reported content
+    app.patch('/reports/:id/action', verifyToken, verifyAdmin, async (req, res) => {
+      const reportId = req.params.id;
+      const { action } = req.body;
 
-  if (!action) {
-    return res.status(400).send({ error: 'Action is required' });
-  }
+      if (!action) {
+        return res.status(400).send({ error: 'Action is required' });
+      }
 
-  try {
-    if (action === 'delete_comment') {
-      // Find the report first, get commentId, delete comment from comments collection
-      const report = await reportCollection.findOne({ _id: new ObjectId(reportId) });
-      if (!report) return res.status(404).send({ error: 'Report not found' });
+      try {
+        if (action === 'delete_comment') {
+          // Find the report first, get commentId, delete comment from comments collection
+          const report = await reportCollection.findOne({ _id: new ObjectId(reportId) });
+          if (!report) return res.status(404).send({ error: 'Report not found' });
 
-      await commentCollection.deleteOne({ _id: new ObjectId(report.commentId) });
-      // Optionally, update or delete report as well
-    }
+          await commentCollection.deleteOne({ _id: new ObjectId(report.commentId) });
+          // Optionally, update or delete report as well
+        }
 
-    // other actions...
+        // other actions...
 
-    res.send({ message: 'Action performed successfully' });
-  } catch (err) {
-    console.error(err);
-    res.status(500).send({ error: 'Server error' });
-  }
-});
+        res.send({ message: 'Action performed successfully' });
+      } catch (err) {
+        console.error(err);
+        res.status(500).send({ error: 'Server error' });
+      }
+    });
 
 
     app.get('/posts/search', async (req, res) => {
@@ -399,37 +422,33 @@ app.patch('/reports/:id/action', verifyToken, verifyAdmin, async (req, res) => {
       }
 
       try {
-        const result = await usersProfileCollection.updateOne(
-          { email: user.email },
-          {
-            $set: {
-              displayName: user.displayName || '',
-              badge: user.badge || 'Bronze Badge',
-              membership: user.membership ?? "No Membership",
-              createdAt: new Date(),
-              role: user.role || 'user',
-              authorImage: user.imageUrl
-            },
-          },
-          { upsert: true }
-        );
+        const existingUser = await usersProfileCollection.findOne({ email: user.email });
 
-        const isUpserted = result.upsertedCount > 0;
-        const isModified = result.modifiedCount > 0;
+        if (existingUser) {
+          return res.status(200).send({ message: 'User already exists, no changes made.' });
+        }
+
+        const result = await usersProfileCollection.insertOne({
+          displayName: user.displayName || '',
+          email: user.email,
+          badge: user.badge || 'Bronze Badge',
+          membership: user.membership ?? 'No Membership',
+          role: user.role || 'user',
+          authorImage: user.imageUrl || null,
+          createdAt: new Date(),
+        });
 
         res.send({
-          message: isUpserted
-            ? 'User profile created'
-            : isModified
-              ? 'User profile updated'
-              : 'User profile unchanged',
+          message: 'New user profile created',
           result,
         });
+
       } catch (error) {
-        console.error('Error upserting user profile:', error);
+        console.error('Error creating user profile:', error);
         res.status(500).send({ message: 'Internal server error' });
       }
     });
+
 
     // user Profile Posts
     app.get("/posts/user", async (req, res) => {
@@ -457,21 +476,25 @@ app.patch('/reports/:id/action', verifyToken, verifyAdmin, async (req, res) => {
     // GET user profile by email
     app.get('/users/profile', async (req, res) => {
       const email = req.query.email;
-      console.log("Fetching profile for email:", email);
-      if (!email) return res.status(400).send({ message: 'Email is required' });
+      if (!email) return res.status(400).send({ message: 'Email required' });
 
       try {
-        const profile = await usersProfileCollection.findOne({ email });
-        console.log("Profile fetched:", profile);
+        const user = await usersProfileCollection.findOne({
+          email: { $regex: new RegExp(`^${email}$`, "i") },
+        });
 
-        if (!profile) return res.status(404).send({ message: 'Profile not found' });
-        res.send(profile);
+        if (!user) {
+          return res.status(404).send({ message: 'User not found' });
+        }
 
-      } catch (err) {
-        console.error('Error fetching user profile:', err);
-        res.status(500).send({ message: 'Internal server error' });
+        res.send(user);
+      } catch (error) {
+        console.error("GET /users/profile failed:", error);
+        res.status(500).send({ message: "Server error" });
       }
     });
+
+
 
     //Get admin profile by email
     app.get('/users/admin-profile', verifyToken, verifyAdmin, async (req, res) => {
@@ -553,7 +576,56 @@ app.patch('/reports/:id/action', verifyToken, verifyAdmin, async (req, res) => {
       const posts = await userCollection.find({}).toArray();
       res.send(posts);
     });
+    app.get('/allusers', verifyToken, verifyAdmin, async (req, res) => {
+      const users = await usersProfileCollection.find({}).toArray();
+      res.send(users);
+    });
 
+    app.get('/site-stats', async (req, res) => {
+      const usersCount = await usersProfileCollection.estimatedDocumentCount();
+      const postsCount = await userCollection.estimatedDocumentCount();
+      const commentsCount = await commentCollection.estimatedDocumentCount();
+
+      res.send({ usersCount, postsCount, commentsCount });
+    });
+
+    app.post('/tags', async (req, res) => {
+      const { name } = req.body;
+      if (!name) return res.status(400).send({ message: 'Tag name required' });
+
+      const existing = await tagsCollection.findOne({ name });
+      if (existing) return res.status(409).send({ message: 'Tag already exists' });
+
+      const result = await tagsCollection.insertOne({ name });
+      res.send({ insertedId: result.insertedId });
+    });
+
+    app.get('/tags', async (req, res) => {
+      const tags = await tagsCollection.find().toArray();
+      res.send(tags);
+    });
+
+
+    app.patch('/activeUsers/:id', async (req, res) => {
+      const id = req.params.id;
+      const { isActive } = req.body;
+
+      try {
+        const result = await usersProfileCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { isActive } }
+        );
+
+        if (result.matchedCount === 0) {
+          return res.status(404).send({ message: 'User not found' });
+        }
+
+        res.send({ message: 'User status updated', result });
+      } catch (err) {
+        console.error('Error updating user status:', err);
+        res.status(500).send({ message: 'Internal server error' });
+      }
+    });
 
     app.post('/create-payment-intent', async (req, res) => {
       const { amount, currency } = req.body;
@@ -601,7 +673,6 @@ app.patch('/reports/:id/action', verifyToken, verifyAdmin, async (req, res) => {
 
       res.send({ message: "Membership updated", result });
     });
-
 
   } finally {
     // Keep connection open
