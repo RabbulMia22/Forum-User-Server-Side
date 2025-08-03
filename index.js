@@ -17,7 +17,7 @@ const serviceAccount = JSON.parse(decodedKey);
 
 const app = express();
 app.use(cors({
-  origin: ['https://forum-f0e96.web.app', 'http://localhost:5173', 'https://forum-f0e96.firebaseapp.com/'],
+  origin: ['https://forum-f0e96.web.app', 'http://localhost:5173',],
   credentials: true
 }));
 app.use(express.json());
@@ -73,6 +73,7 @@ async function run() {
     const annoucementCollection = client.db('Forum-Chat').collection('announcements');
     const reportCollection = client.db('Forum-Chat').collection('reports');
     const tagsCollection = client.db('Forum-Chat').collection('tags');
+    const profilePhoto = client.db('Forum-Chat').collection('profile-photo');
 
     const verifyToken = async (req, res, next) => {
       try {
@@ -157,7 +158,7 @@ async function run() {
         .limit(limit)
         .toArray();
 
-      const totalCount = await userCollection.estimatedDocumentCount();
+      const totalCount = await userCollection.countDocuments();
 
       res.send({ posts, totalCount });
     });
@@ -434,7 +435,7 @@ async function run() {
           badge: user.badge || 'Bronze Badge',
           membership: user.membership ?? 'No Membership',
           role: user.role || 'user',
-          authorImage: user.imageUrl || null,
+          imageUrl: user.imageUrl || null,
           createdAt: new Date(),
         });
 
@@ -494,6 +495,14 @@ async function run() {
       }
     });
 
+    app.get('/allprofile', async (req, res) => {
+      try {
+        const profiles = await usersProfileCollection.find().toArray();
+        res.send(profiles);
+      } catch (error) {
+        res.status(500).send({ message: 'Failed to fetch profiles', error });
+      }
+    });
 
 
     //Get admin profile by email
@@ -576,7 +585,57 @@ async function run() {
       const posts = await userCollection.find({}).toArray();
       res.send(posts);
     });
-    app.get('/allusers',  async (req, res) => {
+
+    app.post('/users/profile-image', async (req, res) => {
+      const { email, imageUrl } = req.body;
+
+      if (!email || !imageUrl) {
+        return res.status(400).send({ message: 'Email and imageUrl are required' });
+      }
+
+      try {
+        // Update if user profile already exists, or insert new
+        const result = await profilePhoto.updateOne(
+          { email },
+          { $set: { imageUrl } },
+          { upsert: true }
+        );
+
+        res.send({ message: 'Profile image saved successfully', result });
+      } catch (error) {
+        console.error('Error saving profile image:', error);
+        res.status(500).send({ message: 'Internal server error' });
+      }
+    });
+
+
+
+    app.get('/users/profile-image', async (req, res) => {
+      const email = req.query.email;
+
+      if (!email) {
+        return res.status(400).send({ message: 'Email is required in query params' });
+      }
+
+      try {
+        const user = await profilePhoto.findOne(
+          { email },
+          { projection: { imageUrl: 1, _id: 0 } }
+        );
+
+        if (!user || !user.imageUrl) {
+          return res.status(404).send({ message: 'Profile image not found' });
+        }
+
+        res.send({ imageUrl: user.imageUrl });
+      } catch (error) {
+        console.error('Error fetching profile image:', error);
+        res.status(500).send({ message: 'Internal server error' });
+      }
+    });
+
+
+    app.get('/allusers', async (req, res) => {
       const users = await usersProfileCollection.find({}).toArray();
       res.send(users);
     });
@@ -604,25 +663,6 @@ async function run() {
       const tags = await tagsCollection.find().toArray();
       res.send(tags);
     });
-
-    app.get('/posts/alluser', async (req, res) => {
-      const page = parseInt(req.query.page) || 1;
-      const limit = 6;
-      const skip = (page - 1) * limit;
-
-      const posts = await userCollection
-        .find({})
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .toArray();
-
-      const totalCount = await userCollection.estimatedDocumentCount();
-
-      res.send({ posts, totalCount });
-    });
-
-
 
     app.patch('/activeUsers/:id', async (req, res) => {
       const id = req.params.id;
